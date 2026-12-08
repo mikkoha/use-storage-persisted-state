@@ -1,6 +1,12 @@
 "use client";
 
-import { useCallback, useMemo, useRef } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+} from "react";
 import { useSyncExternalStore } from "use-sync-external-store/shim";
 import { Codec, inferCodec } from "./codecs";
 import {
@@ -11,6 +17,10 @@ import {
 } from "./storage";
 
 export type StorageType = "localStorage" | "sessionStorage" | "memory";
+
+// useLayoutEffect warns during server rendering in older React versions.
+const useIsomorphicLayoutEffect =
+  typeof window !== "undefined" ? useLayoutEffect : useEffect;
 
 /**
  * Options for the useStoragePersistedState hook
@@ -125,20 +135,37 @@ export function useStoragePersistedState<T>(
   // 2. Subscribe to the external store (Local/SessionStorage + Polling/Events)
   // useSyncExternalStore handles the hydration mismatch automatically by
   // taking a `getServerSnapshot` (returning defaultValue).
-  const value = useSyncExternalStore(
-    (callback) =>
+  // Keep subscribe stable: a new function would make useSyncExternalStore
+  // unsubscribe and subscribe again on every render.
+  const { crossTabSync, pollingIntervalMs, staleValueOnWriteFailure } = options;
+  const subscribe = useCallback(
+    (callback: () => void) =>
       syncManager.subscribe(key, callback, {
-        crossTabSync: options.crossTabSync,
-        pollingIntervalMs: options.pollingIntervalMs,
+        crossTabSync,
+        pollingIntervalMs,
       }),
+    [syncManager, key, crossTabSync, pollingIntervalMs],
+  );
+
+  const value = useSyncExternalStore(
+    subscribe,
     getSnapshot,
     () => defaultValue as T, // Server Snapshot
   );
 
   // 3. Create the Setter
+  // The setter reads these through a ref, so that it keeps the same identity
+  // (like useState's setter) even when defaultValue is an inline object or array.
+  const latest = useRef({ defaultValue, codec, staleValueOnWriteFailure });
+  useIsomorphicLayoutEffect(() => {
+    latest.current = { defaultValue, codec, staleValueOnWriteFailure };
+  });
+
   const setValue = useCallback(
     (newValueOrFn: T | ((prev: T) => T)) => {
       try {
+        const { defaultValue, codec, staleValueOnWriteFailure } =
+          latest.current;
         const currentRaw = adapter.getItem(key);
         const current =
           currentRaw !== null ? codec.decode(currentRaw) : defaultValue;
@@ -161,7 +188,7 @@ export function useStoragePersistedState<T>(
             adapter.removeItem(key);
           } else {
             adapter.setItem(key, encoded, {
-              staleValueOnWriteFailure: options.staleValueOnWriteFailure,
+              staleValueOnWriteFailure,
             });
           }
         }
@@ -172,14 +199,7 @@ export function useStoragePersistedState<T>(
         console.error(`Error setting storage key "${key}":`, error);
       }
     },
-    [
-      adapter,
-      key,
-      codec,
-      defaultValue,
-      syncManager,
-      options.staleValueOnWriteFailure,
-    ],
+    [adapter, key, syncManager],
   );
 
   const removeItem = useCallback(() => {
