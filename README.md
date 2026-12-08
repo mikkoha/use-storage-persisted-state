@@ -6,11 +6,38 @@
 [![bundle size](https://img.shields.io/bundlephobia/min/use-storage-persisted-state)](https://bundlephobia.com/package/use-storage-persisted-state)
 [![bundle size (gzip)](https://img.shields.io/bundlephobia/minzip/use-storage-persisted-state)](https://bundlephobia.com/package/use-storage-persisted-state)
 
-A robust, type-safe React hook for persisting state backed by `localStorage`, `sessionStorage`, or memory.
+Like `useState`, but saved to `localStorage` and kept in sync across components and browser tabs.
 
-`useStoragePersistedState` works like `useState`, but it automatically persists your state to the browser and keeps it synchronized across all components, tabs, and even direct localStorage changes, or manual changes in DevTools.
+Use it for state you want the browser to remember but that isn't worth storing on a server, such as preferences, dismissed banners and unsent form drafts. The hook is fully typed, works with server-side rendering, and also picks up changes made outside React, such as edits in DevTools. It can use `sessionStorage` or plain memory instead of `localStorage`.
 
 For the background and motivation behind this package, see [React localStorage backed state: easy to start, hard to get right](https://mikkohaapanen.com/tech-blog/persisting-react-state-localstorage/).
+
+## Example
+
+Say users can choose between millimeters and inches. The setting is changed in one place but read by many components, and it should still be there after a reload. With `useState`, you would need a context provider to share it, an effect to save it, code to load it on startup, and a `storage` event listener to keep other tabs up to date. With `useStoragePersistedState`, each component just reads the same key:
+
+```tsx
+import { useStoragePersistedState } from "use-storage-persisted-state";
+
+type Units = "mm" | "in";
+
+function UnitsSelect() {
+  const [units, setUnits] = useStoragePersistedState<Units>("units", "mm");
+  return (
+    <select value={units} onChange={(e) => setUnits(e.target.value as Units)}>
+      <option value="mm">Millimeters</option>
+      <option value="in">Inches</option>
+    </select>
+  );
+}
+
+function Length({ mm }: { mm: number }) {
+  const [units] = useStoragePersistedState<Units>("units", "mm");
+  return units === "mm" ? <>{mm} mm</> : <>{(mm / 25.4).toFixed(2)} in</>;
+}
+```
+
+When the user picks another unit, every `Length` re-renders right away, and other open tabs switch too. The value is stored as plain `mm` or `in`, so it is easy to read in DevTools.
 
 ## Features (Why another storage hook?)
 
@@ -244,6 +271,18 @@ By default, the previous value stays in storage, so a later page load reads that
 ### What if storage is not available at all?
 
 Accessing `localStorage` or `sessionStorage` can throw (e.g. when cookies are blocked or in a sandboxed iframe), or the storage can be `null` when it is disabled. In these cases the library logs a warning and uses in-memory storage for the whole page session. Hooks keep working and stay in sync within the tab, but values are not persisted and are not synced across tabs. A read that throws is treated as a missing key, so the hook returns `defaultValue`.
+
+### Why not just use Context or lifted state?
+
+You can. Lifting state up or putting it in a context lets components share a value, but saving that value is a separate job, and it takes more code than it first seems:
+
+- Load the saved value on startup, without a hydration mismatch in server-side rendering.
+- Save it on every change, converting values to and from strings.
+- Listen for `storage` events so other tabs update.
+- Handle full or blocked storage without crashing.
+- Keep storage as the only source of truth. A common pattern copies the value into React state and writes it back in an effect. That runs one render late and can overwrite a newer value from another component or tab.
+
+This hook does all of that, and it needs no provider: any component can read the key. Context and lifted state are still the right tools for state that shouldn't outlive the page.
 
 ### How is this different from other storage hooks?
 
