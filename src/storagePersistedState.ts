@@ -138,7 +138,9 @@ export function setStoragePersistedState<T>(
       if (encoded === null || encoded === undefined) {
         adapter.removeItem(key);
       } else {
-        adapter.setItem(key, encoded);
+        adapter.setItem(key, encoded, {
+          staleValueOnWriteFailure: options.staleValueOnWriteFailure,
+        });
       }
     }
 

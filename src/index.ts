@@ -4,6 +4,7 @@ export type {
   StorageType,
 } from "./useStoragePersistedState";
 export type { Codec } from "./codecs";
+export type { StaleValueOnWriteFailure } from "./storage";
 export {
   JsonCodec,
   StringCodec,

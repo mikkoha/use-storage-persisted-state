@@ -211,12 +211,13 @@ function Settings() {
 - `defaultValue: T` - The default value to use if there is no value in storage. Note: this is not just the initial value; it is returned whenever the stored value is missing (e.g., after removal or a read error).
 - `options?: StoragePersistedStateOptions<T>` - Optional configuration object. See table below.
 
-| Option              | Type                                                 | Default          | Description                                                                                                              |
-| ------------------- | ---------------------------------------------------- | ---------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| `codec`             | `Codec<T>`                                           | Inferred         | Defines how to encode/decode values. Required if `defaultValue` is `null`/`undefined`.                                   |
-| `storageType`       | `'localStorage'` \| `'sessionStorage'` \| `'memory'` | `'localStorage'` | Which storage backend to use. `memory` is a simple in-memory storage that does not persist across reloads.               |
-| `crossTabSync`      | `boolean`                                            | `true`           | Enables syncing between tabs via listening to native `StorageEvent`.                                                     |
-| `pollingIntervalMs` | `number` \| `null`                                   | `2000`           | Polling interval (milliseconds) to detect changes made outside this hook (e.g. devtools). Set `null` to disable polling. |
+| Option                     | Type                                                 | Default          | Description                                                                                                                                                                                                |
+| -------------------------- | ---------------------------------------------------- | ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `codec`                    | `Codec<T>`                                           | Inferred         | Defines how to encode/decode values. Required if `defaultValue` is `null`/`undefined`.                                                                                                                     |
+| `storageType`              | `'localStorage'` \| `'sessionStorage'` \| `'memory'` | `'localStorage'` | Which storage backend to use. `memory` is a simple in-memory storage that does not persist across reloads.                                                                                                 |
+| `crossTabSync`             | `boolean`                                            | `true`           | Enables syncing between tabs via listening to native `StorageEvent`.                                                                                                                                       |
+| `pollingIntervalMs`        | `number` \| `null`                                   | `2000`           | Polling interval (milliseconds) to detect changes made outside this hook (e.g. devtools). Set `null` to disable polling.                                                                                   |
+| `staleValueOnWriteFailure` | `'keep'` \| `'remove'`                               | `'keep'`         | What to do with the value already in storage when a write fails (e.g. `QuotaExceededError`). `'remove'` deletes it so later page loads don't read an outdated value, then retries the write once. See FAQ. |
 
 ## FAQ
 
@@ -234,7 +235,15 @@ Using JSON for everything works, but it has some downsides:
 
 ### How is `QuotaExceededError` handled?
 
-If `localStorage` or `sessionStorage` is full, writing to it will typically throw a `QuotaExceededError`. This library handles this gracefully by catching the error and automatically falling back to an in-memory storage for that specific key. This means your application won't crash, and the state will persist for the session (until page reload), even if it couldn't be persisted.
+If `localStorage` or `sessionStorage` is full, writing to it will typically throw a `QuotaExceededError`. This library catches the error and keeps the new value in memory for that key, and logs a warning once per key. Your application won't crash, and all hooks in the tab see the new value until the page is reloaded, even though it couldn't be persisted.
+
+While a key is held in memory, a successful write to the same key from another tab replaces the in-memory value, and the next successful write in this tab moves the key back to storage.
+
+By default, the previous value stays in storage, so a later page load reads that older value. Set `staleValueOnWriteFailure: 'remove'` to delete it instead: later page loads then get `defaultValue` rather than an outdated value. With `'remove'`, the write is retried once after the old value is removed, which often succeeds because removing it frees space.
+
+### What if storage is not available at all?
+
+Accessing `localStorage` or `sessionStorage` can throw (e.g. when cookies are blocked or in a sandboxed iframe), or the storage can be `null` when it is disabled. In these cases the library logs a warning and uses in-memory storage for the whole page session. Hooks keep working and stay in sync within the tab, but values are not persisted and are not synced across tabs. A read that throws is treated as a missing key, so the hook returns `defaultValue`.
 
 ### How is this different from other storage hooks?
 

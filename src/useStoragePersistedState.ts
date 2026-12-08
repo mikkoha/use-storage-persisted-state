@@ -7,6 +7,7 @@ import {
   localStorageSync,
   memoryStorageSync,
   sessionStorageSync,
+  StaleValueOnWriteFailure,
 } from "./storage";
 
 export type StorageType = "localStorage" | "sessionStorage" | "memory";
@@ -34,6 +35,15 @@ export interface StoragePersistedStateOptions<T> {
    * defaults to 2000ms.
    */
   pollingIntervalMs?: number | null;
+  /**
+   * What to do with the value already in storage when writing a new value fails (e.g. `QuotaExceededError`).
+   * The new value is kept in memory for this page session in either case.
+   * - 'keep': leave the old value in storage; a later page load reads that older value.
+   * - 'remove': remove the old value so later page loads fall back to the default instead of an outdated value.
+   *   The write is then retried once, as removing the old value may free enough space.
+   * defaults to 'keep'.
+   */
+  staleValueOnWriteFailure?: StaleValueOnWriteFailure;
 }
 
 // Overload 1: Default provided, T inferred
@@ -150,7 +160,9 @@ export function useStoragePersistedState<T>(
           if (encoded === null || encoded === undefined) {
             adapter.removeItem(key);
           } else {
-            adapter.setItem(key, encoded);
+            adapter.setItem(key, encoded, {
+              staleValueOnWriteFailure: options.staleValueOnWriteFailure,
+            });
           }
         }
 
@@ -160,7 +172,14 @@ export function useStoragePersistedState<T>(
         console.error(`Error setting storage key "${key}":`, error);
       }
     },
-    [adapter, key, codec, defaultValue, syncManager],
+    [
+      adapter,
+      key,
+      codec,
+      defaultValue,
+      syncManager,
+      options.staleValueOnWriteFailure,
+    ],
   );
 
   const removeItem = useCallback(() => {

@@ -5,8 +5,21 @@
  */
 export interface StorageAdapter {
   getItem(key: string): string | null;
-  setItem(key: string, value: string): void;
+  setItem(key: string, value: string, options?: SetItemOptions): void;
   removeItem(key: string): void;
+}
+
+/**
+ * What to do with the value already in storage when writing a new value fails
+ * (e.g. `QuotaExceededError`). The new value is kept in memory in either case.
+ * - "keep": leave the old value in storage. A later page load will read it.
+ * - "remove": remove the old value, so a later page load does not read an outdated
+ *   value, then retry the write once (removing the old value may free enough space).
+ */
+export type StaleValueOnWriteFailure = "keep" | "remove";
+
+export interface SetItemOptions {
+  staleValueOnWriteFailure?: StaleValueOnWriteFailure;
 }
 
 export interface SubscribeOptions {
@@ -22,6 +35,10 @@ interface ListenerOptions {
 interface StorageSyncManagerOptions {
   enableCrossTabSync?: boolean;
   enablePolling?: boolean;
+  /** The browser storage area this manager wraps, used to filter `storage` events. */
+  storageArea?: Storage;
+  /** Called when another tab changes a key in `storageArea`. */
+  onExternalChange?: (key: string) => void;
 }
 
 class MemoryStorageAdapter implements StorageAdapter {
@@ -40,23 +57,47 @@ class MemoryStorageAdapter implements StorageAdapter {
   }
 }
 
+/**
+ * Wraps browser storage with an in-memory fallback. Writes that fail (e.g. quota
+ * exceeded) go to memory, and reads prefer the in-memory value. Reads that throw
+ * are treated as a missing key.
+ */
 class FallbackStorageAdapter implements StorageAdapter {
+  private warnedKeys = new Set<string>();
+
   constructor(
     private primary: StorageAdapter,
     private fallback: StorageAdapter,
+    private storageName: string,
   ) {}
 
   getItem(key: string) {
     const fallbackValue = this.fallback.getItem(key);
     if (fallbackValue !== null) return fallbackValue;
-    return this.primary.getItem(key);
+    try {
+      return this.primary.getItem(key);
+    } catch {
+      return null;
+    }
   }
 
-  setItem(key: string, value: string) {
+  setItem(key: string, value: string, options?: SetItemOptions) {
     try {
       this.primary.setItem(key, value);
-      this.fallback.removeItem(key);
-    } catch {
+      this.onPrimaryWriteSucceeded(key);
+      return;
+    } catch (error) {
+      if (options?.staleValueOnWriteFailure === "remove") {
+        try {
+          this.primary.removeItem(key);
+          this.primary.setItem(key, value);
+          this.onPrimaryWriteSucceeded(key);
+          return;
+        } catch {
+          // Fall through to the in-memory fallback below.
+        }
+      }
+      this.warnFallback(key, error);
       this.fallback.setItem(key, value);
     }
   }
@@ -67,6 +108,25 @@ class FallbackStorageAdapter implements StorageAdapter {
     } finally {
       this.fallback.removeItem(key);
     }
+  }
+
+  /** Drop the in-memory value so reads go to browser storage again. */
+  discardFallback(key: string) {
+    this.fallback.removeItem(key);
+  }
+
+  private onPrimaryWriteSucceeded(key: string) {
+    this.fallback.removeItem(key);
+    this.warnedKeys.delete(key);
+  }
+
+  private warnFallback(key: string, error: unknown) {
+    if (this.warnedKeys.has(key)) return;
+    this.warnedKeys.add(key);
+    console.warn(
+      `useStoragePersistedState: Could not write key "${key}" to ${this.storageName}. The value is kept in memory only and will be lost on page reload.`,
+      error,
+    );
   }
 }
 
@@ -91,8 +151,15 @@ class StorageSyncManager {
       // when localStorage/sessionStorage changes in ANOTHER tab)
       // We do not remove this listener because this manager is a singleton meant to last
       // the entire application lifecycle. It is effectively cleaned up when the page unloads.
+      const { storageArea, onExternalChange } = options;
       window.addEventListener("storage", (e) => {
-        if (e.key && this.listeners.has(e.key)) {
+        if (!e.key) return;
+        // Another tab wrote this key successfully; its value is newer than any
+        // value this tab could only keep in memory.
+        if (onExternalChange && e.storageArea === storageArea) {
+          onExternalChange(e.key);
+        }
+        if (this.listeners.has(e.key)) {
           this.notifyCrossTab(e.key);
         }
       });
@@ -223,19 +290,56 @@ class StorageSyncManager {
 }
 
 // Lazy-initialized singletons to avoid SSR crashes (window is not defined on server)
-const localStorageFallback = new MemoryStorageAdapter();
-const sessionStorageFallback = new MemoryStorageAdapter();
-
 let _localStorageSync: StorageSyncManager | null = null;
 let _sessionStorageSync: StorageSyncManager | null = null;
 let _memoryStorageSync: StorageSyncManager | null = null;
 
+type BrowserStorageName = "localStorage" | "sessionStorage";
+
+/**
+ * Returns the browser storage if it can be read, otherwise null.
+ * Accessing it can throw (e.g. SecurityError when cookies are blocked or in a
+ * sandboxed iframe), and it can be null when storage is disabled.
+ * Only reading is checked: storage that is full still serves its existing values,
+ * and failed writes are handled by FallbackStorageAdapter.
+ */
+function getUsableBrowserStorage(name: BrowserStorageName): Storage | null {
+  try {
+    const storage = window[name];
+    if (!storage) return null;
+    storage.getItem("__use-storage-persisted-state-probe__");
+    return storage;
+  } catch {
+    return null;
+  }
+}
+
+function createBrowserStorageSync(name: BrowserStorageName) {
+  const storage = getUsableBrowserStorage(name);
+  if (!storage) {
+    console.warn(
+      `useStoragePersistedState: ${name} is not available. Values are kept in memory only and will be lost on page reload.`,
+    );
+    return new StorageSyncManager(new MemoryStorageAdapter(), 2000, {
+      enableCrossTabSync: false,
+      enablePolling: false,
+    });
+  }
+  const adapter = new FallbackStorageAdapter(
+    storage,
+    new MemoryStorageAdapter(),
+    name,
+  );
+  return new StorageSyncManager(adapter, 2000, {
+    storageArea: storage,
+    onExternalChange: (key) => adapter.discardFallback(key),
+  });
+}
+
 function getLocalStorageSync(): StorageSyncManager {
   if (!_localStorageSync) {
     if (typeof window !== "undefined") {
-      _localStorageSync = new StorageSyncManager(
-        new FallbackStorageAdapter(window.localStorage, localStorageFallback),
-      );
+      _localStorageSync = createBrowserStorageSync("localStorage");
     } else {
       // SSR fallback - use memory storage
       return getMemoryStorageSync();
@@ -247,12 +351,7 @@ function getLocalStorageSync(): StorageSyncManager {
 function getSessionStorageSync(): StorageSyncManager {
   if (!_sessionStorageSync) {
     if (typeof window !== "undefined") {
-      _sessionStorageSync = new StorageSyncManager(
-        new FallbackStorageAdapter(
-          window.sessionStorage,
-          sessionStorageFallback,
-        ),
-      );
+      _sessionStorageSync = createBrowserStorageSync("sessionStorage");
     } else {
       // SSR fallback - use memory storage
       return getMemoryStorageSync();
