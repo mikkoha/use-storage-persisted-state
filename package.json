@@ -1,6 +1,6 @@
 {
   "name": "use-storage-persisted-state",
-  "version": "1.1.1",
+  "version": "1.1.2",
   "description": "Like useState, but saved to localStorage and kept in sync across components and browser tabs. Type-safe and SSR-ready React hook.",
   "license": "MIT",
   "author": "Mikko Haapanen <mikko.h@iki.fi>",
