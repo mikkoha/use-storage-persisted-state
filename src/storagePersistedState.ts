@@ -1,6 +1,6 @@
 "use client";
 
-import { Codec, inferCodec, JsonCodec } from "./codecs";
+import { Codec, decodeOrFallback, inferCodec, JsonCodec } from "./codecs";
 import {
   localStorageSync,
   memoryStorageSync,
@@ -125,11 +125,12 @@ export function setStoragePersistedState<T>(
   }
 
   try {
-    const currentRaw = adapter.getItem(key);
-    const current = currentRaw !== null ? codec.decode(currentRaw) : null;
-
+    // Only a functional update needs the current value. A stored value that
+    // cannot be decoded is treated as missing, so that the write replaces it.
     const newValue =
-      newValueOrFn instanceof Function ? newValueOrFn(current) : newValueOrFn;
+      newValueOrFn instanceof Function
+        ? newValueOrFn(decodeOrFallback(key, adapter.getItem(key), codec, null))
+        : newValueOrFn;
 
     if (newValue === undefined || newValue === null) {
       adapter.removeItem(key);

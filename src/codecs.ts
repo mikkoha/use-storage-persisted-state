@@ -151,3 +151,26 @@ export function inferCodec<T>(defaultValue: T): Codec<T> {
   // Default to JSON for objects, arrays, or undefined
   return JsonCodec as unknown as Codec<T>;
 }
+
+/**
+ * Decode a stored raw value for a functional update. A missing value, or one
+ * the codec cannot decode, gives `fallback`; the decode error is logged.
+ * @internal
+ */
+export function decodeOrFallback<T, F>(
+  key: string,
+  raw: string | null,
+  codec: Codec<T>,
+  fallback: F,
+): T | F {
+  if (raw === null) return fallback;
+  try {
+    return codec.decode(raw);
+  } catch (error) {
+    console.warn(
+      `Stored value for key "${key}" could not be decoded; it will be replaced.`,
+      error,
+    );
+    return fallback;
+  }
+}

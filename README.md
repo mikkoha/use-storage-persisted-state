@@ -272,6 +272,10 @@ By default, the previous value stays in storage, so a later page load reads that
 
 Accessing `localStorage` or `sessionStorage` can throw (e.g. when cookies are blocked or in a sandboxed iframe), or the storage can be `null` when it is disabled. In these cases the library logs a warning and uses in-memory storage for the whole page session. Hooks keep working and stay in sync within the tab, but values are not persisted and are not synced across tabs. A read that throws is treated as a missing key, so the hook returns `defaultValue`.
 
+### What if a stored value cannot be decoded?
+
+A stored value can be invalid, for example JSON that was edited by hand or written by an older version of your app. If the codec throws while decoding it, the error is logged once and the hook returns `defaultValue`. The next write replaces the invalid value: a functional update gets `defaultValue` as its previous value (`null` with `setStoragePersistedState`). A value that decodes but has the wrong shape is not detected; validate it in a custom codec if that matters (see [Data schema migration with custom codec](#data-schema-migration-with-custom-codec)).
+
 ### Why not just use Context or lifted state?
 
 You can. Lifting state up or putting it in a context lets components share a value, but saving that value is a separate job, and it takes more code than it first seems:

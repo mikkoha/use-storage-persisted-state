@@ -8,7 +8,7 @@ import {
   useRef,
 } from "react";
 import { useSyncExternalStore } from "use-sync-external-store/shim";
-import { Codec, inferCodec } from "./codecs";
+import { Codec, decodeOrFallback, inferCodec } from "./codecs";
 import {
   localStorageSync,
   memoryStorageSync,
@@ -102,6 +102,8 @@ export function useStoragePersistedState<T>(
   // when the codec returns a new object reference (e.g. JSON.parse).
   const lastRaw = useRef<string | null>(null); // string | null, because storage returns null for missing keys
   const lastParsed = useRef<T | undefined>(undefined);
+  // The last raw value that could not be decoded.
+  const failedRaw = useRef<string | null>(null);
 
   const getSnapshot = useCallback(() => {
     const raw = adapter.getItem(key);
@@ -119,14 +121,22 @@ export function useStoragePersistedState<T>(
       return lastParsed.current as T;
     }
 
+    // A raw value that already failed to decode: return the default without
+    // decoding (and logging) again on every render.
+    if (raw !== null && raw === failedRaw.current) {
+      return defaultValue as T;
+    }
+
     // Decode new raw value
     try {
       const decoded = codec.decode(raw);
 
       lastRaw.current = raw;
       lastParsed.current = decoded;
+      failedRaw.current = null;
       return decoded;
     } catch (e) {
+      failedRaw.current = raw;
       console.error(`Error parsing storage key "${key}"`, e);
       return defaultValue as T;
     }
@@ -166,13 +176,19 @@ export function useStoragePersistedState<T>(
       try {
         const { defaultValue, codec, staleValueOnWriteFailure } =
           latest.current;
-        const currentRaw = adapter.getItem(key);
-        const current =
-          currentRaw !== null ? codec.decode(currentRaw) : defaultValue;
-
+        // Only a functional update needs the current value. A stored value
+        // that cannot be decoded is treated as missing, so that the write
+        // replaces it rather than failing.
         const newValue =
           newValueOrFn instanceof Function
-            ? newValueOrFn(current)
+            ? newValueOrFn(
+                decodeOrFallback(
+                  key,
+                  adapter.getItem(key),
+                  codec,
+                  defaultValue,
+                ),
+              )
             : newValueOrFn;
 
         if (newValue === undefined || newValue === null) {
