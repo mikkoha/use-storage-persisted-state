@@ -206,18 +206,41 @@ describe("useStoragePersistedState", () => {
       expect(hook2.current[0]).toBe(2);
     });
 
-    it("should detect external changes via polling", async () => {
+    it("should not poll for external changes by default", () => {
+      vi.useFakeTimers();
+      const setIntervalSpy = vi.spyOn(window, "setInterval");
+
+      const { result } = renderHook(() =>
+        useStoragePersistedState("polling-default-key", "initial"),
+      );
+
+      // Bypass hook, bypass other-tab-event. Just set item.
+      window.localStorage.setItem("polling-default-key", "silent-change");
+
+      act(() => {
+        vi.advanceTimersByTime(10000);
+      });
+
+      expect(setIntervalSpy).not.toHaveBeenCalled();
+      expect(result.current[0]).toBe("initial");
+
+      setIntervalSpy.mockRestore();
+      vi.useRealTimers();
+    });
+
+    it("should detect external changes via polling when enabled", () => {
       // Use fake timers to control polling
       vi.useFakeTimers();
 
       const { result } = renderHook(() =>
-        useStoragePersistedState("polling-key", "initial"),
+        useStoragePersistedState("polling-key", "initial", {
+          pollingIntervalMs: 2000,
+        }),
       );
 
       // Bypass hook, bypass other-tab-event. Just set item.
       window.localStorage.setItem("polling-key", "silent-change");
 
-      // Advance timers by polling interval (2000ms default)
       act(() => {
         vi.advanceTimersByTime(2500);
       });

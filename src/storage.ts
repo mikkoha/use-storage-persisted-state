@@ -140,7 +140,6 @@ class StorageSyncManager {
 
   constructor(
     public readonly storage: StorageAdapter,
-    private defaultPollingIntervalMs = 2000,
     options: StorageSyncManagerOptions = {},
   ) {
     this.enableCrossTabSync = options.enableCrossTabSync ?? true;
@@ -163,8 +162,8 @@ class StorageSyncManager {
           this.notifyCrossTab(e.key);
         }
       });
-      // 2. Start polling for DevTools or direct window.localStorage changes (robustness)
-      // We only poll if there are listeners. Lazy start in subscribe.
+      // 2. Polling for DevTools or direct window.localStorage changes is opt-in
+      // per hook (pollingIntervalMs). It starts lazily in subscribe.
     }
   }
 
@@ -222,8 +221,10 @@ class StorageSyncManager {
   private normalizePollingInterval(
     pollingIntervalMs: number | null | undefined,
   ) {
-    if (pollingIntervalMs === null) return null;
-    if (pollingIntervalMs === undefined) return this.defaultPollingIntervalMs;
+    // Polling is opt-in: it runs only for a positive interval.
+    if (pollingIntervalMs === null || pollingIntervalMs === undefined) {
+      return null;
+    }
     if (pollingIntervalMs <= 0 || Number.isNaN(pollingIntervalMs)) {
       return null;
     }
@@ -320,7 +321,7 @@ function createBrowserStorageSync(name: BrowserStorageName) {
     console.warn(
       `useStoragePersistedState: ${name} is not available. Values are kept in memory only and will be lost on page reload.`,
     );
-    return new StorageSyncManager(new MemoryStorageAdapter(), 2000, {
+    return new StorageSyncManager(new MemoryStorageAdapter(), {
       enableCrossTabSync: false,
       enablePolling: false,
     });
@@ -330,7 +331,7 @@ function createBrowserStorageSync(name: BrowserStorageName) {
     new MemoryStorageAdapter(),
     name,
   );
-  return new StorageSyncManager(adapter, 2000, {
+  return new StorageSyncManager(adapter, {
     storageArea: storage,
     onExternalChange: (key) => adapter.discardFallback(key),
   });
@@ -362,14 +363,10 @@ function getSessionStorageSync(): StorageSyncManager {
 
 function getMemoryStorageSync(): StorageSyncManager {
   if (!_memoryStorageSync) {
-    _memoryStorageSync = new StorageSyncManager(
-      new MemoryStorageAdapter(),
-      2000,
-      {
-        enableCrossTabSync: false,
-        enablePolling: false,
-      },
-    );
+    _memoryStorageSync = new StorageSyncManager(new MemoryStorageAdapter(), {
+      enableCrossTabSync: false,
+      enablePolling: false,
+    });
   }
   return _memoryStorageSync;
 }

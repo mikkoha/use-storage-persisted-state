@@ -41,8 +41,9 @@ export interface StoragePersistedStateOptions<T> {
    */
   crossTabSync?: boolean;
   /**
-   * Polling interval in milliseconds for detecting storage changes made outside of React (e.g., DevTools, direct localStorage manipulation). Set to null to disable polling.
-   * defaults to 2000ms.
+   * Polling interval in milliseconds for detecting storage changes made in this tab outside of this library (e.g., DevTools, direct localStorage manipulation).
+   * Polling is off unless a positive number is given. Changes from other tabs are detected without polling (see crossTabSync).
+   * defaults to null (no polling).
    */
   pollingIntervalMs?: number | null;
   /**

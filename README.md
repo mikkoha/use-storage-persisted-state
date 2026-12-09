@@ -8,7 +8,7 @@
 
 Like `useState`, but saved to `localStorage` and kept in sync across components and browser tabs.
 
-Use it for state you want the browser to remember but that isn't worth storing on a server, such as preferences, dismissed banners and unsent form drafts. The hook is fully typed, works with server-side rendering, and also picks up changes made outside React, such as edits in DevTools. It can use `sessionStorage` or plain memory instead of `localStorage`.
+Use it for state you want the browser to remember but that isn't worth storing on a server, such as preferences, dismissed banners and unsent form drafts. The hook is fully typed, works with server-side rendering, and can optionally pick up changes made outside React, such as edits in DevTools. It can use `sessionStorage` or plain memory instead of `localStorage`.
 
 For the background and motivation behind this package, see [React localStorage backed state: easy to start, hard to get right](https://mikkohaapanen.com/tech-blog/persisting-react-state-localstorage/).
 
@@ -33,7 +33,7 @@ With `useState`, you would keep the value in `App` and pass it down as props or 
 - **Type safety**: Full TypeScript type inference and safety.
 - **Sync between components**: Keeps state synchronized across all components using the same key.
 - **Cross-tab sync**: Automatically synchronizes state across tabs (using native `StorageEvent`).
-- **External change detection**: Detects changes made directly to storage (e.g., via DevTools or `window.localStorage.setItem`) using (optional) polling.
+- **External change detection**: Optionally detects changes made directly to storage in the same tab (e.g., via DevTools or `window.localStorage.setItem`) using opt-in polling.
 - **SSR ready**: Safe for Server-Side Rendering (e.g., Next.js) using proper hydration techniques (React `useSyncExternalStore` with a shim for React 16.8+ support).
 - **Custom serialization**: Supports custom serializer implementation for advanced use cases like data schema migration.
 - **Graceful error handling**: Automatically falls back to in-memory storage if `QuotaExceededError` occurs or storage is unavailable.
@@ -156,7 +156,7 @@ By default, the codec is inferred from the type of `defaultValue` if possible.
 
 ### 4. Read and write outside React
 
-You can read and write values without using the hook. These utilities still parse via codecs and notify active hooks using the same key. You can, of course, also use window.localStorage/sessionStorage directly, but then you have to handle serialization and hook notifications yourself (if you're not using polling or want immediate updates).
+You can read and write values without using the hook. These utilities still parse via codecs and notify active hooks using the same key. You can, of course, also use window.localStorage/sessionStorage directly, but then you have to handle serialization and hook notifications yourself (unless you enable polling, which picks up such writes after a delay).
 
 ```tsx
 import {
@@ -248,7 +248,7 @@ function Settings() {
 | `codec`                    | `Codec<T>`                                           | Inferred         | Defines how to encode/decode values. Required if `defaultValue` is `null`/`undefined`.                                                                                                                     |
 | `storageType`              | `'localStorage'` \| `'sessionStorage'` \| `'memory'` | `'localStorage'` | Which storage backend to use. `memory` is a simple in-memory storage that does not persist across reloads.                                                                                                 |
 | `crossTabSync`             | `boolean`                                            | `true`           | Enables syncing between tabs via listening to native `StorageEvent`.                                                                                                                                       |
-| `pollingIntervalMs`        | `number` \| `null`                                   | `2000`           | Polling interval (milliseconds) to detect changes made outside this hook (e.g. devtools). Set `null` to disable polling.                                                                                   |
+| `pollingIntervalMs`        | `number` \| `null`                                   | `null`           | Opt-in polling interval (milliseconds) to detect changes made in this tab outside this library (e.g. DevTools). `null` or omitted: no polling. See FAQ.                                                    |
 | `staleValueOnWriteFailure` | `'keep'` \| `'remove'`                               | `'keep'`         | What to do with the value already in storage when a write fails (e.g. `QuotaExceededError`). `'remove'` deletes it so later page loads don't read an outdated value, then retries the write once. See FAQ. |
 
 ## FAQ
@@ -305,11 +305,25 @@ Key differences include:
 
 - built-in or custom serialize/deserialize support that saves by default primitive types as simple strings, and objects and arrays as JSON
 - automatic in-memory fallback (or, can be used as a memory-only synced state hook)
-- robust sync behavior with optional polling for catching all external changes to underlying storage
+- robust sync behavior, with opt-in polling for catching all external changes to underlying storage
 - full TypeScript type inference and safety
 - SSR ready with proper hydration using `useSyncExternalStore` (with React 16.8+ support via shim)
 - handles edge-cases like `QuotaExceededError`, and other storage unavailability
 - provides read/write utilities for use where hooks cannot be used, while maintaining sync and serialization
+
+### When should I enable polling?
+
+Usually you don't need to. Writes through the hook or the read/write utilities update every hook immediately, and changes from other tabs arrive through the browser's `storage` event (`crossTabSync`). Polling only adds detection of writes made in the same tab outside this library, such as edits in DevTools, direct `window.localStorage.setItem` calls, or third-party scripts. Those changes show up after up to one interval.
+
+Polling is off by default because it runs a timer that reads storage on every tick, even when nothing changes. To enable it for one hook, pass an interval, for example only during development:
+
+```tsx
+const [theme, setTheme] = useStoragePersistedState("theme", "light", {
+  pollingIntervalMs: import.meta.env.DEV ? 1000 : null,
+});
+```
+
+Before version 2.0.0, polling was on by default with a 2000 ms interval. To keep that behavior, pass `pollingIntervalMs: 2000`.
 
 ### How does the hook handle null and undefined values?
 
@@ -336,5 +350,4 @@ Follow this checklist to publish a new version.
 - [ ] Better type inference for null/undefined default value cases. Could we get rid of the explicit codec requirement in these cases?
 - [ ] Does the name "coded" make the serializer/deserializer concept sound too complicated? Should rename to "serializer" or similar?
 - [ ] Global config
-- [ ] Polling should be disabled by default?
 - [ ] null vs undefined in return value. Should/could we return undefined instead of null when the user defined type is T | undefined? (Currently the returned value is in this case T | undefined | null, but undefined is never actually returned.)
