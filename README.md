@@ -14,30 +14,19 @@ For the background and motivation behind this package, see [React localStorage b
 
 ## Example
 
-Say users can choose between millimeters and inches. The setting is changed in one place but read by many components, and it should still be there after a reload. With `useState`, you would need a context provider to share it, an effect to save it, code to load it on startup, and a `storage` event listener to keep other tabs up to date. With `useStoragePersistedState`, each component just reads the same key:
+Say users can choose between millimeters and inches. They can switch from a toggle in the toolbar or from the settings page, and every measurement in the app has to follow, even after a reload. These components live in different parts of the tree:
 
-```tsx
-import { useStoragePersistedState } from "use-storage-persisted-state";
-
-type Units = "mm" | "in";
-
-function UnitsSelect() {
-  const [units, setUnits] = useStoragePersistedState<Units>("units", "mm");
-  return (
-    <select value={units} onChange={(e) => setUnits(e.target.value as Units)}>
-      <option value="mm">Millimeters</option>
-      <option value="in">Inches</option>
-    </select>
-  );
-}
-
-function Length({ mm }: { mm: number }) {
-  const [units] = useStoragePersistedState<Units>("units", "mm");
-  return units === "mm" ? <>{mm} mm</> : <>{(mm / 25.4).toFixed(2)} in</>;
-}
+```
+App
+├─ Toolbar
+│  └─ UnitsToggle    reads + writes
+├─ SettingsPage
+│  └─ UnitsSelect    reads + writes
+└─ Drawing
+   └─ Length ×100    reads only
 ```
 
-When the user picks another unit, every `Length` re-renders right away, and other open tabs switch too. The value is stored as plain `mm` or `in`, so it is easy to read in DevTools.
+With `useState`, you would keep the value in `App` and pass it down as props or through a context provider. You would also save it in an effect, load it on startup, and listen for `storage` events to update other tabs. With `useStoragePersistedState`, each component uses the same key, and that's all. Whichever control changes the unit, the other control and every `Length` update right away, and so do other open tabs. See [the code for this example](#2-sharing-a-value-between-components).
 
 ## Features (Why another storage hook?)
 
@@ -71,28 +60,44 @@ function Counter() {
 }
 ```
 
-### 2. Basic sync example
+### 2. Sharing a value between components
 
-Any component using the same key will stay in sync, even across different tabs. The state survives page reloads, because it is stored in `localStorage` (default).
+Any component using the same key stays in sync, wherever it is in the tree, and so do other tabs. The value survives page reloads, because it is stored in `localStorage` (default). This is the code for the [units example](#example): two components write the value, and `Length` only reads it.
 
 ```tsx
 import { useStoragePersistedState } from "use-storage-persisted-state";
 
-function ComponentA() {
-  const [username, setUsername] = useStoragePersistedState(
-    "user_name",
-    "Guest",
-  );
+type Units = "mm" | "in";
+
+// In the toolbar
+function UnitsToggle() {
+  const [units, setUnits] = useStoragePersistedState<Units>("units", "mm");
   return (
-    <input value={username} onChange={(e) => setUsername(e.target.value)} />
+    <button onClick={() => setUnits(units === "mm" ? "in" : "mm")}>
+      Units: {units}
+    </button>
   );
 }
 
-function ComponentB() {
-  const [username] = useStoragePersistedState("user_name", "Guest");
-  return <p>Hello, {username}!</p>;
+// On the settings page
+function UnitsSelect() {
+  const [units, setUnits] = useStoragePersistedState<Units>("units", "mm");
+  return (
+    <select value={units} onChange={(e) => setUnits(e.target.value as Units)}>
+      <option value="mm">Millimeters</option>
+      <option value="in">Inches</option>
+    </select>
+  );
+}
+
+// Anywhere a measurement is shown; it only reads the value
+function Length({ mm }: { mm: number }) {
+  const [units] = useStoragePersistedState<Units>("units", "mm");
+  return units === "mm" ? <>{mm} mm</> : <>{(mm / 25.4).toFixed(2)} in</>;
 }
 ```
+
+The value is stored as plain `mm` or `in`, so it is easy to read in DevTools. Every component passes the same default; if the defaults differ, each component shows its own default until a value is stored.
 
 ### 3. Explicit codec (undefined default value)
 
